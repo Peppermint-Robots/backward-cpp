@@ -62,7 +62,8 @@ endif()
 
 # set CXX standard
 set(CMAKE_CXX_STANDARD_REQUIRED True)
-set(CMAKE_CXX_STANDARD 11)
+# Peppermint: C++17 for the inline crash-log globals in backward.hpp
+set(CMAKE_CXX_STANDARD 17)
 if (${COMPILER_IS_NVCC})
   # GNU CXX extensions are not supported by nvcc
   set(CMAKE_CXX_EXTENSIONS OFF)

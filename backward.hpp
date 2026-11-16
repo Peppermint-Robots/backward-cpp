@@ -81,6 +81,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -4248,8 +4249,13 @@ private:
 
 #if defined(BACKWARD_SYSTEM_LINUX) || defined(BACKWARD_SYSTEM_DARWIN)
 
-extern std::string file_path;
-extern std::atomic<bool> handling_signal;
+// --------------- Peppermint ----------------
+// Crash-log destination, set by SignalHandling(crash_file). A plain char array on purpose:
+// it has no destructor, so it is still valid when a handler fires during static destruction
+// (e.g. a background thread crashing after main() returned). A std::string here would be freed
+// by then, and fopen() on its stale buffer creates garbage-named files in the cwd.
+inline std::atomic<bool> handling_signal{false};
+inline char crash_file_path[PATH_MAX] = {};
 
 class SignalHandling
 {
@@ -4277,7 +4283,37 @@ public:
       posix_signals, posix_signals + sizeof posix_signals / sizeof posix_signals[0]);
   }
 
+  // Trace to stderr only (no crash-log file).
   SignalHandling(const std::vector<int> & posix_signals = make_default_signals()) : _loaded(false)
+  {
+    install(posix_signals);
+  }
+
+  // Peppermint: trace to stderr and also append it to crash_file. The path is copied into
+  // crash_file_path, so the caller's string may go out of scope afterwards.
+  explicit SignalHandling(
+    const std::string & crash_file, const std::vector<int> & posix_signals = make_default_signals())
+  : _loaded(false)
+  {
+    set_crash_file_path(crash_file);
+    install(posix_signals);
+  }
+
+  bool loaded() const { return _loaded; }
+
+private:
+  static void set_crash_file_path(const std::string & crash_file)
+  {
+    crash_file_path[0] = '\0';
+    if (crash_file.empty() || crash_file.size() >= sizeof crash_file_path) {
+      std::cerr << "backward: crash file path empty or too long; crash traces go to stderr only"
+                << std::endl;
+      return;
+    }
+    memcpy(crash_file_path, crash_file.c_str(), crash_file.size() + 1);
+  }
+
+  void install(const std::vector<int> & posix_signals)
   {
     handling_signal = false;
 
@@ -4319,8 +4355,7 @@ public:
     _loaded = success;
   }
 
-  bool loaded() const { return _loaded; }
-
+public:
   static void handleSignal(int, siginfo_t * info, void * _ctx)
   {
     ucontext_t * uctx = static_cast<ucontext_t *>(_ctx);
@@ -4368,15 +4403,15 @@ public:
     printer.print(st, stderr);
 
     // --------------- Peppermint ----------------
-    if (file_path != "" && !handling_signal && file_path.find(".txt") != std::string::npos) {
+    if (crash_file_path[0] != '\0' && !handling_signal) {
       handling_signal = true;
 
       FILE * file_ptr_;
 
-      file_ptr_ = fopen(file_path.c_str(), "a");
+      file_ptr_ = fopen(crash_file_path, "a");
 
       if (file_ptr_ != NULL) {
-        std::cout << "Saving the file at: " << file_path << std::endl;
+        std::cout << "Saving the file at: " << crash_file_path << std::endl;
         Printer printer_file;
         printer_file.address = true;
         printer_file.object = true;
@@ -4410,7 +4445,7 @@ public:
           std::cout << "Closing the crash log file!" << std::endl;
         }
       } else {
-        std::cerr << "Could not open the file at: " << file_path << std::endl;
+        std::cerr << "Could not open the file at: " << crash_file_path << std::endl;
       }
 
       handling_signal = false;

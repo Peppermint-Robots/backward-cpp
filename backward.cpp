@@ -38,9 +38,7 @@
 namespace backward
 {
 
-std::string file_path = "";
-std::atomic<bool> handling_signal{false};
-
+// Peppermint: crash-log state (handling_signal, crash_file_path) is owned by backward.hpp.
 backward::SignalHandling sh;
 
 }  // namespace backward
