@@ -248,6 +248,7 @@
 #if BACKWARD_HAS_DW == 1
 #include <dwarf.h>
 #include <elfutils/libdw.h>
+#include <elfutils/libdwelf.h>
 #include <elfutils/libdwfl.h>
 #endif
 
@@ -4179,8 +4180,9 @@ private:
     bool already_indented = true;
 
     if (!trace.source.filename.size() || object) {
-      os << "   Object \"" << trace.object_filename << "\", at " << trace.addr << ", in "
-         << trace.object_function << "\n";
+      os << "   Object \"" << trace.object_filename << "\", at " << trace.addr;
+      print_object_offset(os, trace.addr);
+      os << ", in " << trace.object_function << "\n";
       already_indented = false;
     }
 
@@ -4205,6 +4207,35 @@ private:
         print_snippet(os, "      ", trace.source, colorize, Color::yellow, trace_context_size);
       }
     }
+  }
+
+  // Print the frame's address relative to the object. The absolute address
+  // changes on every run (ASLR); this offset does not, so it can be looked up
+  // offline against the binary's split debug info (.dwp).
+  static void print_object_offset(std::ostream &os, void *addr) {
+#if defined(BACKWARD_SYSTEM_LINUX)
+    // Hold file name and nearest function
+    Dl_info info;
+    // Store the load base
+    struct link_map *map = nullptr;
+    if (
+        // Skip if the address is empty
+        addr != nullptr &&
+        dladdr1(addr, &info, reinterpret_cast<void **>(&map),
+                RTLD_DL_LINKMAP) != 0 &&
+        map != nullptr) {
+      // map->l_addr: load base, changes every run
+      // addr - l_addr: offset inside the file, the same on every run
+      // reinterpret_cast<uintptr_t>: turn the address into a number so it can
+      // be subtracted
+      os << " (+0x" << std::hex
+         << (reinterpret_cast<uintptr_t>(addr) - map->l_addr) << std::dec
+         << ")";
+    }
+#else
+    (void)os;
+    (void)addr;
+#endif
   }
 
   void print_snippet(
@@ -4256,6 +4287,10 @@ private:
 // by then, and fopen() on its stale buffer creates garbage-named files in the cwd.
 inline std::atomic<bool> handling_signal{false};
 inline char crash_file_path[PATH_MAX] = {};
+// GNU build ID of the main executable as hex and written at the top of each
+// crash-log entry. A build ID is up to 64 bytes. Each byte becomes 2 hex
+// characters, plus 1 for the end-of-text marker.
+inline char crash_build_id[2 * 64 + 1] = {};
 
 class SignalHandling
 {
@@ -4313,9 +4348,37 @@ private:
     memcpy(crash_file_path, crash_file.c_str(), crash_file.size() + 1);
   }
 
+  // Read the main executable's GNU build ID into crash_build_id, as hex.
+  // Leaves it empty if the binary has no build ID (e.g. linked with
+  // --build-id=none) or backward-cpp isn't using its libdw backend.
+  static void cache_build_id() {
+    crash_build_id[0] = '\0';
+#if BACKWARD_HAS_DW == 1
+    // Open our own binary file and let libdw find the build-ID note in it.
+    int fd = open("/proc/self/exe", O_RDONLY);
+    if (fd < 0) {
+      return;
+    }
+    elf_version(EV_CURRENT);
+    if (Elf *elf = elf_begin(fd, ELF_C_READ_MMAP, nullptr)) {
+      const void *id = nullptr;
+      const ssize_t len = dwelf_elf_gnu_build_id(elf, &id);
+      // Hex-encode the ID bytes. Capped at 64 bytes so it fits crash_build_id.
+      // snprintf is fine here: this runs at startup, not in the signal handler.
+      for (ssize_t k = 0; k < len && k < 64; ++k) {
+        snprintf(crash_build_id + 2 * k, 3, "%02x",
+                 static_cast<const unsigned char *>(id)[k]);
+      }
+      elf_end(elf);
+    }
+    close(fd);
+#endif
+  }
+
   void install(const std::vector<int> & posix_signals)
   {
     handling_signal = false;
+    cache_build_id();
 
     bool success = true;
 
@@ -4412,6 +4475,9 @@ public:
 
       if (file_ptr_ != NULL) {
         std::cout << "Saving the file at: " << crash_file_path << std::endl;
+        if (crash_build_id[0] != '\0') {
+          fprintf(file_ptr_, "Build ID: %s\n", crash_build_id);
+        }
         Printer printer_file;
         printer_file.address = true;
         printer_file.object = true;
