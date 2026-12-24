@@ -4292,10 +4292,10 @@ inline char crash_file_path[PATH_MAX] = {};
 // characters, plus 1 for the end-of-text marker.
 inline char crash_build_id[2 * 64 + 1] = {};
 // Build time stamped into the executable's .ppmt_build_time section by
-// ppmt_split_dwarf_package() (ppmt_nav_common) right after linking. Written
+// ppmt_strip_debug_info_package() (ppmt_nav_common) right after linking. Written
 // under the build ID. Plain char array for the same static-destruction reason
 // as crash_file_path.
-// Holds the `date '+%Y-%m-%d %H:%M:%S %z'` stamp from split_dwarf.cmake (25 chars + '\0').
+// Holds the `date '+%Y-%m-%d %H:%M:%S %z'` stamp from strip_debug_info.cmake (25 chars + '\0').
 inline char crash_build_time[32] = {};
 
 class SignalHandling
@@ -4357,7 +4357,7 @@ private:
   // Read the main executable's GNU build ID into crash_build_id, as hex, and
   // its .ppmt_build_time section into crash_build_time. Each is left empty if
   // the binary doesn't have it (no build ID, or not stamped by
-  // ppmt_split_dwarf_package()) or backward-cpp isn't using its libdw backend.
+  // ppmt_strip_debug_info_package()) or backward-cpp isn't using its libdw backend.
   static void cache_build_id() {
     crash_build_id[0] = '\0';
     crash_build_time[0] = '\0';
