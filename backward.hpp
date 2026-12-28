@@ -4211,7 +4211,7 @@ private:
 
   // Print the frame's address relative to the object. The absolute address
   // changes on every run (ASLR); this offset does not, so it can be looked up
-  // offline against the binary's split debug info (.dwp).
+  // later against the binary's line information (gsym_decode.sh, or its debug info).
   static void print_object_offset(std::ostream &os, void *addr) {
 #if defined(BACKWARD_SYSTEM_LINUX)
     // Hold file name and nearest function
