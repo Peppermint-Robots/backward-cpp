@@ -4181,7 +4181,10 @@ private:
     if (!trace.source.filename.size() || object) {
       os << "   Object \"" << trace.object_filename << "\", at " << trace.addr;
       print_object_offset(os, trace.addr);
-      os << ", in " << trace.object_function << "\n";
+      if (!trace.object_function.empty()) {
+        os << ", in " << trace.object_function;
+      }
+      os << "\n";
       already_indented = false;
     }
 
