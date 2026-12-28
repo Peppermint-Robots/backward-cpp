@@ -248,7 +248,6 @@
 #if BACKWARD_HAS_DW == 1
 #include <dwarf.h>
 #include <elfutils/libdw.h>
-#include <elfutils/libdwelf.h>
 #include <elfutils/libdwfl.h>
 #endif
 
@@ -4287,16 +4286,6 @@ private:
 // by then, and fopen() on its stale buffer creates garbage-named files in the cwd.
 inline std::atomic<bool> handling_signal{false};
 inline char crash_file_path[PATH_MAX] = {};
-// GNU build ID of the main executable as hex and written at the top of each
-// crash-log entry. A build ID is up to 64 bytes. Each byte becomes 2 hex
-// characters, plus 1 for the end-of-text marker.
-inline char crash_build_id[2 * 64 + 1] = {};
-// Build time stamped into the executable's .ppmt_build_time section by
-// ppmt_strip_debug_info_package() (ppmt_nav_common) right after linking. Written
-// under the build ID. Plain char array for the same static-destruction reason
-// as crash_file_path.
-// Holds the `date '+%Y-%m-%d %H:%M:%S %z'` stamp from strip_debug_info.cmake (25 chars + '\0').
-inline char crash_build_time[32] = {};
 
 class SignalHandling
 {
@@ -4354,65 +4343,9 @@ private:
     memcpy(crash_file_path, crash_file.c_str(), crash_file.size() + 1);
   }
 
-  // Read the main executable's GNU build ID into crash_build_id, as hex, and
-  // its .ppmt_build_time section into crash_build_time. Each is left empty if
-  // the binary doesn't have it (no build ID, or not stamped by
-  // ppmt_strip_debug_info_package()) or backward-cpp isn't using its libdw backend.
-  static void cache_build_id() {
-    crash_build_id[0] = '\0';
-    crash_build_time[0] = '\0';
-#if BACKWARD_HAS_DW == 1
-    // Open our own binary file and let libdw find the build-ID note in it.
-    int fd = open("/proc/self/exe", O_RDONLY);
-    if (fd < 0) {
-      return;
-    }
-    elf_version(EV_CURRENT);
-    if (Elf *elf = elf_begin(fd, ELF_C_READ_MMAP, nullptr)) {
-      const void *id = nullptr;
-      const ssize_t len = dwelf_elf_gnu_build_id(elf, &id);
-      // Hex-encode the ID bytes. Capped at 64 bytes so it fits crash_build_id.
-      // snprintf is fine here: this runs at startup, not in the signal handler.
-      for (ssize_t k = 0; k < len && k < 64; ++k) {
-        snprintf(crash_build_id + 2 * k, 3, "%02x",
-                 static_cast<const unsigned char *>(id)[k]);
-      }
-      // Find the .ppmt_build_time section by name and copy its text.
-      size_t shstrndx = 0;
-      if (elf_getshdrstrndx(elf, &shstrndx) == 0) {
-        // Loop over each section in the binary
-        for (Elf_Scn *scn = elf_nextscn(elf, nullptr); scn != nullptr;
-             scn = elf_nextscn(elf, scn)) {
-          // Read section's header and name
-          GElf_Shdr shdr;
-          const char *name = gelf_getshdr(scn, &shdr)
-                                 ? elf_strptr(elf, shstrndx, shdr.sh_name)
-                                 : nullptr;
-          // Skip sections that don't have build time
-          if (name == nullptr || strcmp(name, ".ppmt_build_time") != 0) {
-            continue;
-          }
-          if (Elf_Data *data = elf_getdata(scn, nullptr)) {
-            snprintf(crash_build_time, sizeof crash_build_time, "%.*s",
-                     static_cast<int>(data->d_size),
-                     static_cast<const char *>(data->d_buf));
-            // Drop the trailing newline written by `date`.
-            crash_build_time[strcspn(crash_build_time, "\n")] = '\0';
-          }
-          // Stop looping after the build time section is found
-          break;
-        }
-      }
-      elf_end(elf);
-    }
-    close(fd);
-#endif
-  }
-
   void install(const std::vector<int> & posix_signals)
   {
     handling_signal = false;
-    cache_build_id();
 
     bool success = true;
 
@@ -4509,12 +4442,6 @@ public:
 
       if (file_ptr_ != NULL) {
         std::cout << "Saving the file at: " << crash_file_path << std::endl;
-        if (crash_build_id[0] != '\0') {
-          fprintf(file_ptr_, "Build ID: %s\n", crash_build_id);
-        }
-        if (crash_build_time[0] != '\0') {
-          fprintf(file_ptr_, "Build time: %s\n", crash_build_time);
-        }
         Printer printer_file;
         printer_file.address = true;
         printer_file.object = true;
