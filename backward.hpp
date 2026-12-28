@@ -4446,6 +4446,9 @@ public:
         printer_file.address = true;
         printer_file.object = true;
         printer_file.color_mode = ColorMode::always;
+        fprintf(
+          file_ptr_, "Signal: %d (%s), code: %d, address: %p\n", info->si_signo,
+          strsignal(info->si_signo), info->si_code, info->si_addr);
         printer_file.print(st, file_ptr_);
         if (file_ptr_) {
           // Get the current time
