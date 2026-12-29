@@ -4179,8 +4179,14 @@ private:
     bool already_indented = true;
 
     if (!trace.source.filename.size() || object) {
-      os << "   Object \"" << trace.object_filename << "\", at " << trace.addr << ", in "
-         << trace.object_function << "\n";
+      os << "   Object \"" << trace.object_filename << "\", at " << trace.addr;
+      print_object_offset(os, trace.addr);
+      // Skip printing "...in function_name.." if function name is missing to
+      // avoid dangling "in" at EOL of a frame in the crash log
+      if (!trace.object_function.empty()) {
+        os << ", in " << trace.object_function;
+      }
+      os << "\n";
       already_indented = false;
     }
 
@@ -4205,6 +4211,35 @@ private:
         print_snippet(os, "      ", trace.source, colorize, Color::yellow, trace_context_size);
       }
     }
+  }
+
+  // Print the frame's address relative to the object. The absolute address
+  // changes on every run (ASLR); this offset does not, so it can be looked up
+  // later against the binary's line information (gsym_decode.py, or its debug info).
+  static void print_object_offset(std::ostream &os, void *addr) {
+#if defined(BACKWARD_SYSTEM_LINUX)
+    // Hold file name and nearest function
+    Dl_info info;
+    // Store the load base
+    struct link_map *map = nullptr;
+    if (
+        // Skip if the address is empty
+        addr != nullptr &&
+        dladdr1(addr, &info, reinterpret_cast<void **>(&map),
+                RTLD_DL_LINKMAP) != 0 &&
+        map != nullptr) {
+      // map->l_addr: load base, changes every run
+      // addr - l_addr: offset inside the file, the same on every run
+      // reinterpret_cast<uintptr_t>: turn the address into a number so it can
+      // be subtracted
+      os << " (+0x" << std::hex
+         << (reinterpret_cast<uintptr_t>(addr) - map->l_addr) << std::dec
+         << ")";
+    }
+#else
+    (void)os;
+    (void)addr;
+#endif
   }
 
   void print_snippet(
@@ -4416,6 +4451,10 @@ public:
         printer_file.address = true;
         printer_file.object = true;
         printer_file.color_mode = ColorMode::always;
+        // Dump reason of crash in crash log
+        fprintf(
+          file_ptr_, "Signal: %d (%s), code: %d, address: %p\n", info->si_signo,
+          strsignal(info->si_signo), info->si_code, info->si_addr);
         printer_file.print(st, file_ptr_);
         if (file_ptr_) {
           // Get the current time
