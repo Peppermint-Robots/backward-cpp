@@ -4181,6 +4181,8 @@ private:
     if (!trace.source.filename.size() || object) {
       os << "   Object \"" << trace.object_filename << "\", at " << trace.addr;
       print_object_offset(os, trace.addr);
+      // Skip printing "...in function_name.." if function name is missing to
+      // avoid dangling "in" at EOL of a frame in the crash log
       if (!trace.object_function.empty()) {
         os << ", in " << trace.object_function;
       }
@@ -4449,6 +4451,7 @@ public:
         printer_file.address = true;
         printer_file.object = true;
         printer_file.color_mode = ColorMode::always;
+        // Dump reason of crash in crash log
         fprintf(
           file_ptr_, "Signal: %d (%s), code: %d, address: %p\n", info->si_signo,
           strsignal(info->si_signo), info->si_code, info->si_addr);
